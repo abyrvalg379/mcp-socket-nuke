@@ -4,7 +4,7 @@
 
 ![Smoke 5/5 passing](https://img.shields.io/badge/smoke-5%2F5%20passing-brightgreen)
 
-**Автор:** Maksim Kovalev · **Версия:** 0.2.0 · **Лицензия:** GPL-3.0
+**Автор:** Maksim Kovalev · **Версия:** 0.4.0 · **Лицензия:** GPL-3.0
 
 *English documentation: [README.md](README.md)* · Архитектура и грабли Nuke 17.1: [NUKE.md](NUKE.md)
 
@@ -23,7 +23,7 @@ MCP-клиент → nuke_mcp.py (stdio) → TCP 127.0.0.1:9897 → mcp_socket_n
 
 Порт при занятом 9897 автоидёт на +1…+10 (второй Nuke); реестр инстансов в `%TEMP%` с heartbeat 10 с хранит живые pid.
 
-## Тулы (11)
+## Тулы (16)
 
 | Тул | Назначение |
 |-----|-----------|
@@ -32,6 +32,11 @@ MCP-клиент → nuke_mcp.py (stdio) → TCP 127.0.0.1:9897 → mcp_socket_n
 | `undo_agent_session` | откатывает undo-стек по группам агента «MCP Socket» — останавливается на первой чужой записи, работа юзера не затрагивается |
 | `get_scene_info` | путь скрипта, диапазон кадров, fps, формат, флаг прокси, счётчики нод по классам, выделение |
 | `get_hierarchy` | граф нод (класс, позиция, флаги disabled/selected, инпуты), кап `max_nodes`; `recurse_groups` спускается в Group-ноды |
+| `get_comp_digest` | read-only дайджест композиции: ноды, класс, позиция, флаги disabled/selected, входы и не-дефолтные значения knobs; кап `max_nodes`, `include_knobs=false` — только топология |
+| `get_aovs` | read-only инвентарь каналов/AOV: слои и каналы, views, Write-ноды (datatype, channels, file, colorspace); кап `max_channels` |
+| `get_render_state` | read-only обзор рендера: все Write-ноды (file, datatype, channels, colorspace, use_limit/first/last, resolved range), корневой диапазон/fps/format/proxy |
+| `render_write` | **DESTRUCTIVE** рендер одной явной Write-ноды через `nuke.execute`; `write_node` обязателен, опционально `frame_range`, `step`, `dry_run=true` — только проверка плана; блокирует UI Nuke |
+| `get_color_management` | read-only состояние OCIO: `colorManagement`, имя/путь конфига, working space, viewer/monitor LUT, views, colorspace каждой Write-ноды |
 | `get_screenshot` | **физический** снимок экрана через `QScreen.grabWindow` (честный на масштабированных мониторах, в отличие от `QWidget.grab`); `mode="window"` кропает окно Nuke, `"screen"` — весь экран; `focus=true` поднимает Nuke |
 | `get_console_log` | кольцевой буфер stdout/stderr всей сессии Nuke — глобальный tee + пер-исполнение (`last_n` / `filter` / `stream`) |
 | `clear_console_log` | очистить кольцо |

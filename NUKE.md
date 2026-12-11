@@ -6,6 +6,12 @@
 
 ## Статус
 
+- **v0.4.0** (11.12.2026) — рендер и OCIO: `get_render_state`,
+  `render_write` (только явная Write-нода, `dry_run`) и
+  `get_color_management`. 16 тулов.
+- **v0.3.0** (11.12.2026) — read-only инспекция композиции: `get_comp_digest`
+  (топология + не-дефолтные knobs) и `get_aovs` (слои/каналы/views/Write-выходы).
+  13 тулов.
 - **v0.2.0** (11.12.2026) — транспорт, ошибки и фреймер: ответы через writer-поток,
   трейсбеки в ошибках, линейный JSON-сканер с лимитом 5 МБ, один Undo на replay.
   Nuke 17.1v2 (Python 3.11.11, PySide6 6.5.3).
@@ -37,10 +43,13 @@ python.exe install_nuke_mcp.py    # при ЗАКРЫТОМ Nuke
 пункт меню «MCP Socket → Open Window»). Маркер-блоки переживают повторный запуск
 и не трогают чужой контент. Смоук: `python tests\socket_smoke.py nuke` при живом Nuke.
 
-## Тулы (11)
+## Тулы (16)
 
 `ping_nuke`, `execute_nuke_code`, `undo_agent_session`, `get_scene_info`,
-`get_hierarchy` (max_nodes, recurse_groups), `get_screenshot`, `get_console_log`,
+`get_hierarchy` (max_nodes, recurse_groups), `get_comp_digest` (max_nodes,
+include_knobs, knob_limit, max_value_chars, recurse_groups), `get_aovs`
+(max_channels), `get_render_state`, `render_write` (write_node, frame_range,
+step, dry_run), `get_color_management`, `get_screenshot`, `get_console_log`,
 `clear_console_log`, `list_instances`, `replay_last_session`, `get_session_log_path`.
 
 FBX/Alembic-тулов НЕТ (v0.1) — композ не таскает геометрию мостом; если понадобится,

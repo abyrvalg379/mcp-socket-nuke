@@ -17,7 +17,9 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import time
+import importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -25,6 +27,22 @@ sys.path.insert(0, HERE)
 TEST_PORT = 9991
 
 import nuke  # noqa: E402  (bundled interpreter: starts the Nuke engine)
+
+# Nuke's user init.py may import the INSTALLED mcp_socket_nuke before this
+# test runs, and Nuke puts ~/.nuke ahead of sys.path. Load the local package
+# by path so the working copy is what gets tested.
+for _name in list(sys.modules):
+    if _name == "mcp_socket_nuke" or _name.startswith("mcp_socket_nuke."):
+        del sys.modules[_name]
+
+_pkg_dir = os.path.join(HERE, "mcp_socket_nuke")
+_spec = importlib.util.spec_from_file_location(
+    "mcp_socket_nuke", os.path.join(_pkg_dir, "__init__.py"),
+    submodule_search_locations=[_pkg_dir])
+_pkg = importlib.util.module_from_spec(_spec)
+sys.modules["mcp_socket_nuke"] = _pkg
+_spec.loader.exec_module(_pkg)
+
 from mcp_socket_nuke import server  # noqa: E402
 
 
@@ -104,6 +122,74 @@ def main() -> int:
         check("hierarchy.positions", blur_entry.get("xpos") is not None,
               (blur_entry.get("xpos"), blur_entry.get("ypos")))
 
+    # get_comp_digest / get_aovs (read-only comp inspection)
+    reply = call(TEST_PORT, "get_comp_digest", {"max_nodes": 50})
+    check("get_comp_digest", reply.get("status") == "success",
+          reply.get("message", ""))
+    if reply.get("status") == "success":
+        res = reply["result"]
+        check("digest.total == 2", res.get("total_nodes") == 2,
+              res.get("total_nodes"))
+        digest = {n["name"]: n for n in res.get("nodes", [])}
+        blur_entry = digest.get(blur.name(), {})
+        inputs = blur_entry.get("inputs", [])
+        check("digest.blur_input",
+              bool(inputs) and inputs[0].get("node") == const.name(), inputs)
+        check("digest.blur_class",
+              blur_entry.get("class") == "Blur", blur_entry.get("class"))
+
+    reply = call(TEST_PORT, "get_aovs", {"max_channels": 50})
+    check("get_aovs", reply.get("status") == "success",
+          reply.get("message", ""))
+    if reply.get("status") == "success":
+        res = reply["result"]
+        check("aovs.layers_list", isinstance(res.get("layers"), list),
+              type(res.get("layers")).__name__)
+        check("aovs.layer_entries",
+              all(isinstance(layer, dict) and "name" in layer
+                  for layer in res.get("layers", [])),
+              res.get("layers"))
+
+    # render state / color management / explicit Write render (dry-run)
+    write = nuke.createNode("Write")
+    write["file"].setValue(os.path.join(tempfile.gettempdir(),
+                                        "mcp_socket_smoke.####.exr"))
+    write["use_limit"].setValue(True)
+    write["first"].setValue(1)
+    write["last"].setValue(2)
+
+    reply = call(TEST_PORT, "get_render_state")
+    check("get_render_state", reply.get("status") == "success",
+          reply.get("message", ""))
+    if reply.get("status") == "success":
+        res = reply["result"]
+        writes = {item.get("node"): item for item in res.get("writes", [])}
+        check("render_state.write", write.name() in writes, list(writes))
+        entry = writes.get(write.name()) or {}
+        check("render_state.range", entry.get("resolved_range") == [1, 2],
+              entry.get("resolved_range"))
+
+    reply = call(TEST_PORT, "get_color_management")
+    check("get_color_management", reply.get("status") == "success",
+          reply.get("message", ""))
+    if reply.get("status") == "success":
+        res = reply["result"]
+        check("color_management.key", "color_management" in res, sorted(res))
+        check("color_management.ocio", "ocio_config" in res, sorted(res))
+
+    reply = call(TEST_PORT, "render_write",
+                 {"write_node": write.name(), "dry_run": True})
+    check("render_write.dry_run",
+          reply.get("status") == "success"
+          and reply["result"].get("executed") is False,
+          reply.get("message", ""))
+    reply = call(TEST_PORT, "render_write",
+                 {"write_node": const.name(), "dry_run": True})
+    check("render_write.refuses_non_write",
+          reply.get("status") == "error"
+          and "not a Write node" in str(reply.get("message", "")),
+          reply.get("message", ""))
+
     # execute_nuke_code: stdout channel + result var + error channel
     reply = call(TEST_PORT, "execute_nuke_code",
                  {"code": "print('SMOKE_TAG'); result = 21 * 2"})
@@ -113,10 +199,11 @@ def main() -> int:
     check("execute.result", reply["result"]["returned"] == 42,
           reply["result"]["returned"])
     reply = call(TEST_PORT, "execute_nuke_code", {"code": "1 / 0"})
-    check("execute.error_channel", reply.get("status") == "success"
-          and reply["result"]["error"] is True
-          and "ZeroDivisionError" in reply["result"]["stderr"],
-          str(reply["result"].get("stderr", ""))[:80])
+    error_text = "%s\n%s" % (reply.get("message", ""),
+                             reply.get("traceback", ""))
+    check("execute.error_channel", reply.get("status") == "error"
+          and "ZeroDivisionError" in error_text,
+          error_text[:120])
 
     # undo_agent_session in engine mode: honest refusal (no undo stack)
     reply = call(TEST_PORT, "undo_agent_session")
@@ -143,7 +230,7 @@ def main() -> int:
 
     # cleanup the throwaway graph (bridge stop also restores streams)
     server.stop()
-    for n in (blur, const):
+    for n in (write, blur, const):
         try:
             nuke.delete(n)
         except Exception:  # noqa: BLE001

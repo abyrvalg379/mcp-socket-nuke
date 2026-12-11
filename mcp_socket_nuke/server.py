@@ -79,7 +79,7 @@ from typing import Any, Dict, Optional
 import nuke
 
 _TAG = "[MCP_Socket_Nuke]"
-VERSION = "0.2.0"
+VERSION = "0.4.0"
 
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 9897          # Blender 9876, Maya 7777, Houdini 9877
@@ -249,9 +249,12 @@ _RECORD_SKIP = {"ping", "get_console_log", "clear_console_log",
                 "list_instances", "get_session_log_path",
                 "replay_last_session"}
 _REPLAY_READONLY = {"ping", "get_scene_info", "get_hierarchy",
+                    "get_comp_digest", "get_aovs",
+                    "get_render_state", "get_color_management",
                     "get_screenshot", "get_console_log", "clear_console_log",
                     "list_instances", "get_session_log_path",
                     "replay_last_session", "undo_agent_session"}
+_REPLAY_NEVER = {"render_write"}
 
 _record_state = globals().get("_record_state") or {"file": None, "last_ts": 0.0}
 
@@ -340,7 +343,353 @@ def _format_dict(fmt) -> dict:
     return out
 
 
-# ── handlers (all run on Nuke's main thread in GUI mode) ──────────────────
+# ── comp inspection (read-only) ────────────────────────────────────────────
+
+_SKIP_KNOBS = {"xpos", "ypos", "selected", "disable", "name"}
+
+
+def _json_safe_knob_value(value):
+    """Primitive / primitive-list knob value, or None when not representable."""
+    if isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (list, tuple)):
+        out = []
+        for item in value:
+            if isinstance(item, (bool, int, float, str)):
+                out.append(item)
+            else:
+                return None
+        return out
+    return None
+
+
+def _values_equal(a, b) -> bool:
+    if isinstance(a, float) or isinstance(b, float):
+        try:
+            fa, fb = float(a), float(b)
+        except (TypeError, ValueError):
+            return a == b
+        return abs(fa - fb) <= 1e-9 * max(1.0, abs(fa), abs(fb))
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        return (len(a) == len(b)
+                and all(_values_equal(x, y) for x, y in zip(a, b)))
+    return a == b
+
+
+def _shorten(value, max_chars: int):
+    if isinstance(value, str) and len(value) > max_chars:
+        return value[:max_chars] + "…"
+    return value
+
+
+def _non_default_knobs(node, limit: int, max_value_chars: int) -> dict:
+    """Visible knobs whose current value differs from the factory default."""
+    out = {}
+    try:
+        knobs = node.knobs()
+    except Exception:  # noqa: BLE001 — unusual node class
+        return out
+    for name, knob in knobs.items():
+        if name in _SKIP_KNOBS or len(out) >= limit:
+            continue
+        try:
+            if not knob.visible():
+                continue
+        except Exception:  # noqa: BLE001 — knob without visibility
+            pass
+        try:
+            value = knob.value()
+        except Exception:  # noqa: BLE001
+            continue
+        safe = _json_safe_knob_value(value)
+        if safe is None:
+            continue
+        try:
+            default = knob.defaultValue()
+        except Exception:  # noqa: BLE001 — no factory default to compare
+            continue
+        if _values_equal(safe, default):
+            continue
+        out[name] = _shorten(safe, max_value_chars)
+    return out
+
+
+def _node_inputs(node) -> list:
+    inputs = []
+    try:
+        count = node.maximumInputs()
+    except Exception:  # noqa: BLE001
+        count = 0
+    for i in range(count):
+        try:
+            dep = node.input(i)
+        except Exception:  # noqa: BLE001
+            continue
+        if dep is not None:
+            inputs.append({"index": i, "node": dep.name()})
+    return inputs
+
+
+def _knob_flag(node, name: str) -> bool:
+    try:
+        knob = node.knob(name)
+        return bool(knob.value()) if knob is not None else False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _h_get_comp_digest(params: dict) -> dict:
+    """Structured comp digest: topology + non-default knob values."""
+    max_nodes = max(1, min(int(params.get("max_nodes", 300)), 2000))
+    knob_limit = max(0, min(int(params.get("knob_limit", 20)), 200))
+    max_value_chars = max(16, min(int(params.get("max_value_chars", 160)), 2000))
+    include_knobs = bool(params.get("include_knobs", True))
+    recurse_groups = bool(params.get("recurse_groups", False))
+
+    nodes = (nuke.allNodes(recurseGroups=True) if recurse_groups
+             else nuke.allNodes())
+    out, selected = [], []
+    truncated = False
+    for node in nodes:
+        if len(out) >= max_nodes:
+            truncated = True
+            break
+        try:
+            entry = {
+                "name": node.name(),
+                "class": node.Class(),
+                "disabled": _knob_flag(node, "disable"),
+                "selected": _knob_flag(node, "selected"),
+                "inputs": _node_inputs(node),
+            }
+        except Exception:  # noqa: BLE001 — skip unreadable node, keep digest
+            continue
+        try:
+            entry["xpos"] = int(node["xpos"].value())
+            entry["ypos"] = int(node["ypos"].value())
+        except Exception:  # noqa: BLE001 — nodes without graph position
+            pass
+        if include_knobs and knob_limit:
+            knobs = _non_default_knobs(node, knob_limit, max_value_chars)
+            if knobs:
+                entry["knobs"] = knobs
+        if entry["selected"]:
+            selected.append(entry["name"])
+        out.append(entry)
+
+    return {
+        "scene": _script_name() or "(untitled)",
+        "frame_range": [_root_knob("first_frame"), _root_knob("last_frame")],
+        "fps": _root_knob("fps"),
+        "format": _format_dict(_root_knob("format")),
+        "views": _jsonify(_root_knob("views")),
+        "total_nodes": len(nodes),
+        "returned": len(out),
+        "truncated": truncated,
+        "include_knobs": include_knobs,
+        "nodes": out,
+        "selected": selected[:50],
+        "selected_count": len(selected),
+    }
+
+
+def _h_get_aovs(params: dict) -> dict:
+    """Channel/AOV inventory: layers, channels, views and Write outputs."""
+    max_channels = max(1, min(int(params.get("max_channels", 200)), 5000))
+    try:
+        layers = list(nuke.layers())
+    except Exception:  # noqa: BLE001 — old engine / stubbed API
+        layers = []
+    try:
+        channels = list(nuke.channels())
+    except Exception:  # noqa: BLE001
+        channels = []
+
+    layer_map = {name: [] for name in layers}
+    unassigned = []
+    for channel in channels:
+        if "." in channel:
+            layer = channel.split(".", 1)[0]
+        elif channel in ("red", "green", "blue", "alpha"):
+            layer = "rgba"
+        else:
+            layer = None
+        if layer in layer_map:
+            layer_map[layer].append(channel)
+        else:
+            unassigned.append(channel)
+
+    writes = []
+    try:
+        write_nodes = nuke.allNodes("Write")
+    except Exception:  # noqa: BLE001
+        write_nodes = []
+    for node in write_nodes:
+        item = {"node": node.name()}
+        for knob_name in ("datatype", "channels", "file", "colorspace"):
+            try:
+                knob = node.knob(knob_name)
+                if knob is not None:
+                    item[knob_name] = _shorten(_jsonify(knob.value()), 400)
+            except Exception:  # noqa: BLE001 — knob missing on this version
+                pass
+        writes.append(item)
+
+    return {
+        "scene": _script_name() or "(untitled)",
+        "views": _jsonify(_root_knob("views")),
+        "layers": [
+            {"name": name,
+             "channels": layer_map[name][:max_channels],
+             "channel_count": len(layer_map[name])}
+            for name in layers
+        ],
+        "layer_count": len(layers),
+        "channels_total": len(channels),
+        "channels": channels[:max_channels],
+        "channels_truncated": len(channels) > max_channels,
+        "unassigned_channels": unassigned[:max_channels],
+        "writes": writes,
+    }
+
+
+def _knob_value(node, name: str, default=None):
+    try:
+        knob = node.knob(name)
+        return knob.value() if knob is not None else default
+    except Exception:  # noqa: BLE001 — missing/odd knob
+        return default
+
+
+def _write_state(node) -> dict:
+    item = {"node": node.name()}
+    for name in ("file", "file_type", "datatype", "channels", "colorspace",
+                 "first", "last", "use_limit", "create_directories", "views"):
+        item[name] = _jsonify(_knob_value(node, name))
+    try:
+        use_limit = bool(_knob_value(node, "use_limit", False))
+        if use_limit:
+            first = int(_knob_value(node, "first", _root_knob("first_frame")))
+            last = int(_knob_value(node, "last", _root_knob("last_frame")))
+        else:
+            first = int(_root_knob("first_frame"))
+            last = int(_root_knob("last_frame"))
+        item["resolved_range"] = [first, last]
+    except Exception:  # noqa: BLE001 — malformed range knobs
+        item["resolved_range"] = None
+    file_path = item.get("file")
+    if isinstance(file_path, str) and file_path:
+        item["output_dir"] = os.path.dirname(file_path)
+    return item
+
+
+def _h_get_render_state(params: dict) -> dict:
+    """Read-only render overview: Write nodes, resolved ranges and outputs."""
+    try:
+        current_frame = int(nuke.frame())
+    except Exception:  # noqa: BLE001 — engine without playhead
+        current_frame = None
+    writes = [_write_state(node) for node in nuke.allNodes("Write")]
+    return {
+        "scene": _script_name() or "(untitled)",
+        "frame": current_frame,
+        "frame_range": [_root_knob("first_frame"), _root_knob("last_frame")],
+        "fps": _root_knob("fps"),
+        "format": _format_dict(_root_knob("format")),
+        "proxy": bool(_root_knob("proxy")),
+        "write_count": len(writes),
+        "writes": writes,
+    }
+
+
+def _h_render_write(params: dict) -> dict:
+    """Render one explicit Write node (destructive: writes files to disk)."""
+    name = str(params.get("write_node") or "").strip()
+    if not name:
+        raise ValueError("write_node is required (explicit Write node name)")
+    node = nuke.toNode(name)
+    if node is None:
+        raise ValueError("Write node not found: %s" % name)
+    if node.Class() != "Write":
+        raise ValueError("%s is %s, not a Write node" % (name, node.Class()))
+
+    dry_run = bool(params.get("dry_run", False))
+    try:
+        step = int(params.get("step", 1))
+    except (TypeError, ValueError):
+        raise ValueError("step must be an integer")
+    if step < 1:
+        raise ValueError("step must be >= 1")
+
+    frame_range = params.get("frame_range")
+    if frame_range is not None:
+        if not isinstance(frame_range, (list, tuple)) or len(frame_range) != 2:
+            raise ValueError("frame_range must be [first, last]")
+        try:
+            first, last = int(frame_range[0]), int(frame_range[1])
+        except (TypeError, ValueError):
+            raise ValueError("frame_range values must be integers")
+    else:
+        use_limit = bool(_knob_value(node, "use_limit", False))
+        if use_limit:
+            first = int(_knob_value(node, "first", _root_knob("first_frame")))
+            last = int(_knob_value(node, "last", _root_knob("last_frame")))
+        else:
+            first = int(_root_knob("first_frame"))
+            last = int(_root_knob("last_frame"))
+    if last < first:
+        raise ValueError("invalid frame range: %d..%d" % (first, last))
+
+    plan = {
+        "write_node": node.name(),
+        "frame_range": [first, last],
+        "step": step,
+        "file": _jsonify(_knob_value(node, "file")),
+        "datatype": _jsonify(_knob_value(node, "datatype")),
+        "dry_run": dry_run,
+        "executed": False,
+    }
+    if dry_run:
+        return plan
+
+    started = time.monotonic()
+    try:
+        nuke.execute(node, first, last, step)
+    except Exception as exc:  # noqa: BLE001 — cancelled / failed render
+        raise RuntimeError("render failed or cancelled: %s" % exc) from exc
+    plan["executed"] = True
+    plan["elapsed_seconds"] = round(time.monotonic() - started, 3)
+    return plan
+
+
+def _h_get_color_management(params: dict) -> dict:
+    """Read-only color management / OCIO state of the comp."""
+    writes = []
+    for node in nuke.allNodes("Write"):
+        writes.append({
+            "node": node.name(),
+            "colorspace": _jsonify(_knob_value(node, "colorspace")),
+            "datatype": _jsonify(_knob_value(node, "datatype")),
+        })
+    return {
+        "color_management": _jsonify(_root_knob("colorManagement")),
+        "ocio_config": _jsonify(_root_knob("OCIO_config")),
+        "ocio_config_path": _jsonify(_root_knob("OCIOConfigPath")),
+        "custom_ocio_config_path": _jsonify(
+            _root_knob("customOCIOConfigPath")),
+        "ocio_error": _jsonify(_root_knob("ocio_config_error_knob")),
+        "working_space": _jsonify(_root_knob("workingSpaceLUT")),
+        "default_viewer_lut": _jsonify(_root_knob("defaultViewerLUT")),
+        "monitor_out_lut": _jsonify(_root_knob("monitorOutLUT")),
+        "monitor_lut": _jsonify(_root_knob("monitorLut")),
+        "views": _jsonify(_root_knob("views")),
+        "float_lut": _jsonify(_root_knob("floatLut")),
+        "int8_lut": _jsonify(_root_knob("int8Lut")),
+        "int16_lut": _jsonify(_root_knob("int16Lut")),
+        "log_lut": _jsonify(_root_knob("logLut")),
+        "write_colorspaces": writes,
+    }
+
 
 def _h_ping(params: dict) -> dict:
     server = _server
@@ -722,8 +1071,11 @@ def _h_replay_last_session(params: dict) -> dict:
         raise RuntimeError("cannot read session log: %s" % exc)
 
     summary = {"file": path, "total": len(steps), "replayed": 0,
-               "skipped_readonly": 0, "skipped_replayed": 0, "failed": []}
-    will_run = any(e.get("type") not in _REPLAY_READONLY and not e.get("replay")
+               "skipped_readonly": 0, "skipped_replayed": 0,
+               "skipped_side_effect": 0, "failed": []}
+    will_run = any(e.get("type") not in _REPLAY_READONLY
+                   and e.get("type") not in _REPLAY_NEVER
+                   and not e.get("replay")
                    for e in steps)
     # One undo entry for the whole replay: a single Undo rolls back the run.
     # Code steps run with undo_chunk=False so they do not open nested groups.
@@ -739,6 +1091,9 @@ def _h_replay_last_session(params: dict) -> dict:
             ctype = entry.get("type")
             if ctype in _REPLAY_READONLY:
                 summary["skipped_readonly"] += 1
+                continue
+            if ctype in _REPLAY_NEVER:
+                summary["skipped_side_effect"] += 1
                 continue
             if entry.get("replay"):
                 summary["skipped_replayed"] += 1
@@ -770,6 +1125,11 @@ COMMANDS = {
     "ping": _h_ping,
     "get_scene_info": _h_get_scene_info,
     "get_hierarchy": _h_get_hierarchy,
+    "get_comp_digest": _h_get_comp_digest,
+    "get_aovs": _h_get_aovs,
+    "get_render_state": _h_get_render_state,
+    "render_write": _h_render_write,
+    "get_color_management": _h_get_color_management,
     "get_screenshot": _h_get_screenshot,
     "get_console_log": _h_get_console_log,
     "clear_console_log": _h_clear_console_log,

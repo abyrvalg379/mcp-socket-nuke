@@ -141,8 +141,39 @@ TOOLS = [
      "params": ["max_nodes", "recurse_groups"],
      "description": ("Node graph tree: name, class, graph position, "
                      "disabled/selected flags, connected inputs. Capped at "
-                     "max_nodes (default 800) — truncated flag tells when it "
+                     "max_nodes (default 800) вЂ” truncated flag tells when it "
                      "fired. recurse_groups=true descends into Group nodes.")},
+    {"name": "get_comp_digest", "bridge": "get_comp_digest",
+     "params": ["max_nodes", "include_knobs", "knob_limit",
+                "max_value_chars", "recurse_groups"],
+     "description": ("Read-only comp digest: nodes, class, graph position, "
+                     "disabled/selected flags, connected inputs and "
+                     "non-default knob values. Capped at max_nodes (default "
+                     "300); truncated flag tells when it fired. "
+                     "include_knobs=false returns topology only.")},
+    {"name": "get_aovs", "bridge": "get_aovs", "params": ["max_channels"],
+     "description": ("Read-only channel/AOV inventory: layers and their "
+                     "channels, views, and Write nodes with datatype, "
+                     "channels, file and colorspace. Capped at max_channels "
+                     "(default 200); channels_truncated marks the cap.")},
+    {"name": "get_render_state", "bridge": "get_render_state", "params": [],
+     "description": ("Read-only render overview: every Write node with file, "
+                     "file_type, datatype, channels, colorspace, use_limit/"
+                     "first/last and the resolved range; root frame range, "
+                     "fps, format and proxy.")},
+    {"name": "render_write", "bridge": "render_write",
+     "params": ["write_node", "frame_range", "step", "dry_run"],
+     "description": ("DESTRUCTIVE: render ONE explicit Write node via "
+                     "nuke.execute. write_node is required and must be a "
+                     "Write node. Optional frame_range [first,last], step "
+                     "(default 1) and dry_run=true (validate the plan without "
+                     "writing). Blocks the Nuke UI while rendering; a long "
+                     "render can exceed the client timeout.")},
+    {"name": "get_color_management", "bridge": "get_color_management",
+     "params": [],
+     "description": ("Read-only color management/OCIO state: colorManagement, "
+                     "OCIO name/config path, working space, viewer/monitor "
+                     "LUTs, views and per-Write colorspace.")},
     {"name": "get_screenshot", "bridge": "get_screenshot",
      "params": ["filepath", "mode", "max_size", "focus"],
      "description": ("PHYSICAL screen capture (QScreen.grabWindow — the "
@@ -194,8 +225,13 @@ def _tool_schema(tool: dict) -> dict:
         elif param == "stream":
             props[param] = {"type": "string",
                             "description": '"stdout" | "stderr" | "" for both'}
-        elif param in ("last_n", "max_nodes", "max_size"):
+        elif param in ("last_n", "max_nodes", "max_size",
+                       "knob_limit", "max_value_chars", "max_channels"):
             props[param] = {"type": "integer"}
+        elif param == "include_knobs":
+            props[param] = {"type": "boolean",
+                            "description": "include non-default knob values "
+                                           "(default true)"}
         elif param == "recurse_groups":
             props[param] = {"type": "boolean",
                             "description": "descend into Group nodes "
@@ -203,6 +239,21 @@ def _tool_schema(tool: dict) -> dict:
         elif param == "focus":
             props[param] = {"type": "boolean",
                             "description": "raise Nuke before the grab"}
+        elif param == "write_node":
+            props[param] = {"type": "string",
+                            "description": "exact Write node name"}
+            required.append(param)
+        elif param == "frame_range":
+            props[param] = {"type": "array",
+                            "items": {"type": "integer"},
+                            "minItems": 2, "maxItems": 2,
+                            "description": "[first, last] frame range"}
+        elif param == "step":
+            props[param] = {"type": "integer", "minimum": 1,
+                            "description": "frame step (default 1)"}
+        elif param == "dry_run":
+            props[param] = {"type": "boolean",
+                            "description": "validate the plan without rendering"}
         else:  # filepath
             props[param] = {"type": "string"}
     return {"type": "object", "properties": props, "required": required}
@@ -254,7 +305,7 @@ def _handle(msg: dict, port: int) -> None:
             "protocolVersion": msg.get("params", {}).get("protocolVersion",
                                                          "2025-11-25"),
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "mcp-socket-nuke", "version": "0.2.0"},
+            "serverInfo": {"name": "mcp-socket-nuke", "version": "0.4.0"},
         })
     elif method == "notifications/initialized":
         pass
