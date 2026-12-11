@@ -4,7 +4,7 @@ Local MCP bridge for Foundry Nuke — the Nuke branch of the [mcp-socket](https:
 
 ![Smoke 5/5 passing](https://img.shields.io/badge/smoke-5%2F5%20passing-brightgreen)
 
-**Author:** Maksim Kovalev · **Version:** 0.1.0 · **License:** GPL-3.0
+**Author:** Maksim Kovalev · **Version:** 0.2.0 · **License:** GPL-3.0
 
 *Документация на русском: [README.ru.md](README.ru.md)* · Architecture notes and Nuke 17.1 gotchas: [NUKE.md](NUKE.md)
 

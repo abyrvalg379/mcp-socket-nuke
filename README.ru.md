@@ -4,7 +4,7 @@
 
 ![Smoke 5/5 passing](https://img.shields.io/badge/smoke-5%2F5%20passing-brightgreen)
 
-**Автор:** Maksim Kovalev · **Версия:** 0.1.0 · **Лицензия:** GPL-3.0
+**Автор:** Maksim Kovalev · **Версия:** 0.2.0 · **Лицензия:** GPL-3.0
 
 *English documentation: [README.md](README.md)* · Архитектура и грабли Nuke 17.1: [NUKE.md](NUKE.md)
 
