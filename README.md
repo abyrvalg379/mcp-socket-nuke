@@ -4,7 +4,7 @@ Local MCP bridge for Foundry Nuke — the Nuke branch of the [mcp-socket](https:
 
 ![Smoke 5/5 passing](https://img.shields.io/badge/smoke-5%2F5%20passing-brightgreen)
 
-**Author:** Maksim Kovalev · **Version:** 0.4.0 · **License:** GPL-3.0
+**Author:** Maksim Kovalev · **Version:** 0.4.1 · **License:** GPL-3.0
 
 *Документация на русском: [README.ru.md](README.ru.md)* · Architecture notes and Nuke 17.1 gotchas: [NUKE.md](NUKE.md)
 
@@ -23,7 +23,7 @@ MCP client → nuke_mcp.py (stdio) → TCP 127.0.0.1:9897 → mcp_socket_nuke/se
 
 The port auto-walks 9897→9907 for a second Nuke; a `%TEMP%` instance registry with a 10 s heartbeat tracks live pids.
 
-## Tools (16)
+## Tools (17)
 
 | Tool | Purpose |
 |------|---------|
@@ -37,12 +37,15 @@ The port auto-walks 9897→9907 for a second Nuke; a `%TEMP%` instance registry 
 | `get_render_state` | read-only render overview: every Write node (file, datatype, channels, colorspace, use_limit/first/last, resolved range), root range/fps/format/proxy |
 | `render_write` | **DESTRUCTIVE** render of one explicit Write node via `nuke.execute`; `write_node` required, optional `frame_range`, `step`, `dry_run=true` for validation only; blocks the Nuke UI |
 | `get_color_management` | read-only OCIO state: `colorManagement`, config name/path, working space, viewer/monitor LUTs, views, per-Write colorspace |
+| `get_3d_deep_summary` | read-only 3D/deep inventory: cameras (focal/near/far), lights, geometry, Project3D and deep nodes with inputs; capped at `max_nodes` |
 | `get_screenshot` | **physical** screen capture via `QScreen.grabWindow` (honest on scaled monitors, unlike `QWidget.grab`); `mode="window"` crops the Nuke window, `"screen"` keeps everything; `focus=true` raises Nuke first |
 | `get_console_log` | ring buffer of the whole Nuke session's stdout/stderr — a global tee plus per-execution captures (`last_n` / `filter` / `stream`) |
 | `clear_console_log` | clear the ring |
 | `list_instances` | live Nuke instances from a `%TEMP%` registry (pid, port, version, scene) |
 | `replay_last_session` | re-run the modifying commands of the last recorded session from the JSONL log (read-only steps skipped, replayed steps marked) |
 | `get_session_log_path` | path of the newest JSONL session log |
+
+Resources: `nuke://comp/summary`, `nuke://color/management`, `nuke://session/log`. Prompts: `comp_check`, `aov_merge`.
 
 ## Agent ergonomics
 

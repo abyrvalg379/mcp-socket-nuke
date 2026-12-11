@@ -6,6 +6,9 @@
 
 ## Статус
 
+- **v0.4.1** (11.12.2026) — 3D/deep и MCP-слой: `get_3d_deep_summary`;
+  аннотации тулов, resources `nuke://comp/summary` / `nuke://color/management` /
+  `nuke://session/log`, prompts `comp_check` / `aov_merge`. 17 тулов.
 - **v0.4.0** (11.12.2026) — рендер и OCIO: `get_render_state`,
   `render_write` (только явная Write-нода, `dry_run`) и
   `get_color_management`. 16 тулов.
@@ -43,13 +46,14 @@ python.exe install_nuke_mcp.py    # при ЗАКРЫТОМ Nuke
 пункт меню «MCP Socket → Open Window»). Маркер-блоки переживают повторный запуск
 и не трогают чужой контент. Смоук: `python tests\socket_smoke.py nuke` при живом Nuke.
 
-## Тулы (16)
+## Тулы (17)
 
 `ping_nuke`, `execute_nuke_code`, `undo_agent_session`, `get_scene_info`,
 `get_hierarchy` (max_nodes, recurse_groups), `get_comp_digest` (max_nodes,
 include_knobs, knob_limit, max_value_chars, recurse_groups), `get_aovs`
 (max_channels), `get_render_state`, `render_write` (write_node, frame_range,
-step, dry_run), `get_color_management`, `get_screenshot`, `get_console_log`,
+step, dry_run), `get_color_management`, `get_3d_deep_summary` (max_nodes),
+`get_screenshot`, `get_console_log`,
 `clear_console_log`, `list_instances`, `replay_last_session`, `get_session_log_path`.
 
 FBX/Alembic-тулов НЕТ (v0.1) — композ не таскает геометрию мостом; если понадобится,

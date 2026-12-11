@@ -4,7 +4,7 @@
 
 ![Smoke 5/5 passing](https://img.shields.io/badge/smoke-5%2F5%20passing-brightgreen)
 
-**Автор:** Maksim Kovalev · **Версия:** 0.4.0 · **Лицензия:** GPL-3.0
+**Автор:** Maksim Kovalev · **Версия:** 0.4.1 · **Лицензия:** GPL-3.0
 
 *English documentation: [README.md](README.md)* · Архитектура и грабли Nuke 17.1: [NUKE.md](NUKE.md)
 
@@ -23,7 +23,7 @@ MCP-клиент → nuke_mcp.py (stdio) → TCP 127.0.0.1:9897 → mcp_socket_n
 
 Порт при занятом 9897 автоидёт на +1…+10 (второй Nuke); реестр инстансов в `%TEMP%` с heartbeat 10 с хранит живые pid.
 
-## Тулы (16)
+## Тулы (17)
 
 | Тул | Назначение |
 |-----|-----------|
@@ -37,12 +37,15 @@ MCP-клиент → nuke_mcp.py (stdio) → TCP 127.0.0.1:9897 → mcp_socket_n
 | `get_render_state` | read-only обзор рендера: все Write-ноды (file, datatype, channels, colorspace, use_limit/first/last, resolved range), корневой диапазон/fps/format/proxy |
 | `render_write` | **DESTRUCTIVE** рендер одной явной Write-ноды через `nuke.execute`; `write_node` обязателен, опционально `frame_range`, `step`, `dry_run=true` — только проверка плана; блокирует UI Nuke |
 | `get_color_management` | read-only состояние OCIO: `colorManagement`, имя/путь конфига, working space, viewer/monitor LUT, views, colorspace каждой Write-ноды |
+| `get_3d_deep_summary` | read-only инвентарь 3D/deep: камеры (focal/near/far), свет, геометрия, Project3D и deep-ноды с входами; кап `max_nodes` |
 | `get_screenshot` | **физический** снимок экрана через `QScreen.grabWindow` (честный на масштабированных мониторах, в отличие от `QWidget.grab`); `mode="window"` кропает окно Nuke, `"screen"` — весь экран; `focus=true` поднимает Nuke |
 | `get_console_log` | кольцевой буфер stdout/stderr всей сессии Nuke — глобальный tee + пер-исполнение (`last_n` / `filter` / `stream`) |
 | `clear_console_log` | очистить кольцо |
 | `list_instances` | живые инстансы Nuke из реестра в `%TEMP%` (pid, порт, версия, сцена) |
 | `replay_last_session` | переигрывает модифицирующие команды последней записанной сессии из JSONL-лога (read-only пропускаются, replayed помечаются) |
 | `get_session_log_path` | путь к свежайшему JSONL-логу сессии |
+
+Resources: `nuke://comp/summary`, `nuke://color/management`, `nuke://session/log`. Prompts: `comp_check`, `aov_merge`.
 
 ## Эргономика для агента
 

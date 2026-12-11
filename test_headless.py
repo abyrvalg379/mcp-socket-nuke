@@ -150,6 +150,15 @@ def main() -> int:
                   for layer in res.get("layers", [])),
               res.get("layers"))
 
+    camera = nuke.createNode("Camera")
+    reply = call(TEST_PORT, "get_3d_deep_summary", {"max_nodes": 50})
+    check("get_3d_deep_summary", reply.get("status") == "success",
+          reply.get("message", ""))
+    if reply.get("status") == "success":
+        res = reply["result"]
+        cameras = [item.get("name") for item in res.get("cameras", [])]
+        check("3d.camera", camera.name() in cameras, cameras)
+
     # render state / color management / explicit Write render (dry-run)
     write = nuke.createNode("Write")
     write["file"].setValue(os.path.join(tempfile.gettempdir(),
@@ -230,7 +239,7 @@ def main() -> int:
 
     # cleanup the throwaway graph (bridge stop also restores streams)
     server.stop()
-    for n in (write, blur, const):
+    for n in (write, camera, blur, const):
         try:
             nuke.delete(n)
         except Exception:  # noqa: BLE001

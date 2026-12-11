@@ -79,7 +79,7 @@ from typing import Any, Dict, Optional
 import nuke
 
 _TAG = "[MCP_Socket_Nuke]"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 _DEFAULT_HOST = "127.0.0.1"
 _DEFAULT_PORT = 9897          # Blender 9876, Maya 7777, Houdini 9877
@@ -251,6 +251,7 @@ _RECORD_SKIP = {"ping", "get_console_log", "clear_console_log",
 _REPLAY_READONLY = {"ping", "get_scene_info", "get_hierarchy",
                     "get_comp_digest", "get_aovs",
                     "get_render_state", "get_color_management",
+                    "get_3d_deep_summary",
                     "get_screenshot", "get_console_log", "clear_console_log",
                     "list_instances", "get_session_log_path",
                     "replay_last_session", "undo_agent_session"}
@@ -688,6 +689,63 @@ def _h_get_color_management(params: dict) -> dict:
         "int16_lut": _jsonify(_root_knob("int16Lut")),
         "log_lut": _jsonify(_root_knob("logLut")),
         "write_colorspaces": writes,
+    }
+
+
+def _h_get_3d_deep_summary(params: dict) -> dict:
+    """Read-only 3D/deep inventory: cameras, lights, geometry, projections."""
+    max_nodes = max(1, min(int(params.get("max_nodes", 300)), 2000))
+    geometry_classes = {
+        "Geo", "Card", "Sphere", "Cube", "Cylinder", "Cone", "Axis",
+        "TransformGeo", "MergeGeo", "Scene", "EditGeo", "ModelBuilder",
+        "SphericalTransform", "UVProject", "Relight", "Material", "Camera",
+    }
+    render_classes = {
+        "ScanlineRender", "RayRender", "PrmanRender", "VRayRenderer",
+        "RedshiftRender", "ArnoldRender", "UsdRender",
+    }
+    buckets = {"cameras": [], "lights": [], "geometry": [],
+               "projections": [], "renders": [], "deep": []}
+    truncated = False
+    total = 0
+    for node in nuke.allNodes():
+        total += 1
+        cls = node.Class()
+        if "Deep" in cls:
+            bucket = "deep"
+        elif "Camera" in cls:
+            bucket = "cameras"
+        elif "Light" in cls:
+            bucket = "lights"
+        elif cls in ("Project3D", "ProjectionSolver"):
+            bucket = "projections"
+        elif cls in render_classes or cls.endswith("Render"):
+            bucket = "renders"
+        elif cls in geometry_classes:
+            bucket = "geometry"
+        else:
+            continue
+        if sum(len(items) for items in buckets.values()) >= max_nodes:
+            truncated = True
+            break
+        entry = {"name": node.name(), "class": cls,
+                 "inputs": _node_inputs(node)}
+        if bucket == "cameras":
+            entry["focal"] = _jsonify(_knob_value(node, "focal"))
+            entry["near"] = _jsonify(_knob_value(node, "near"))
+            entry["far"] = _jsonify(_knob_value(node, "far"))
+        if bucket == "projections":
+            entry["projection_type"] = _jsonify(
+                _knob_value(node, "projection_type"))
+        buckets[bucket].append(entry)
+    counts = {name: len(items) for name, items in buckets.items()}
+    return {
+        "scene": _script_name() or "(untitled)",
+        "total_nodes": total,
+        "returned": sum(counts.values()),
+        "truncated": truncated,
+        "counts": counts,
+        **buckets,
     }
 
 
@@ -1130,6 +1188,7 @@ COMMANDS = {
     "get_render_state": _h_get_render_state,
     "render_write": _h_render_write,
     "get_color_management": _h_get_color_management,
+    "get_3d_deep_summary": _h_get_3d_deep_summary,
     "get_screenshot": _h_get_screenshot,
     "get_console_log": _h_get_console_log,
     "clear_console_log": _h_clear_console_log,

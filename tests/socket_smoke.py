@@ -63,6 +63,7 @@ BRIDGES = {
             ("get_aovs", {"max_channels": 50}, "layers"),
             ("get_render_state", {}, "writes"),
             ("get_color_management", {}, "color_management"),
+            ("get_3d_deep_summary", {"max_nodes": 50}, "cameras"),
             ("list_instances", {}, None),
             ("get_session_log_path", {}, None),
         ],

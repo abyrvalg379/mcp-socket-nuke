@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""MCP Socket for Nuke — stdio MCP server (mcp-socket family).
+"""MCP Socket for Nuke вЂ” stdio MCP server (mcp-socket family).
 
-Chain: MCP client → this process → TCP 127.0.0.1:9897 → the TCP listener
+Chain: MCP client в†’ this process в†’ TCP 127.0.0.1:9897 в†’ the TCP listener
 inside Nuke (mcp_socket_nuke/server.py, autostarted via ~/.nuke/menu.py).
 Wire protocol is the shared mcp-socket / blender-mcp 1.6.x one.
 
-Run (registered in ZCode config → mcp.servers.nuke):
+Run (registered in ZCode config в†’ mcp.servers.nuke):
     python.exe nuke_mcp.py [--port 9897]
 
-Hand-rolled MCP JSON-RPC (newline-delimited over stdio), stdlib only —
+Hand-rolled MCP JSON-RPC (newline-delimited over stdio), stdlib only вЂ”
 same proven pattern as the maya_mcp.py / houdini_mcp.py branches.
 """
 
@@ -41,7 +41,7 @@ class _DocFramer:
     """Incremental JSON document boundary scanner (same wire as the bridge).
 
     No length prefix on the wire, so the reply boundary is found by tracking
-    bracket depth over the bytes seen so far — linear, unlike re-parsing the
+    bracket depth over the bytes seen so far вЂ” linear, unlike re-parsing the
     whole buffer on every 8 KB chunk.
     """
 
@@ -93,7 +93,7 @@ def _bridge_call(cmd_type: str, params: dict, port: int) -> dict:
     """One bridge command: fresh socket, JSON in, JSON out.
 
     The bridge has no length prefix, so the reply boundary comes from the
-    incremental bracket scanner — the buffer is never re-parsed per chunk.
+    incremental bracket scanner вЂ” the buffer is never re-parsed per chunk.
     """
     with socket.create_connection(("127.0.0.1", port), timeout=_CALL_TIMEOUT) as sock:
         sock.settimeout(_CALL_TIMEOUT)
@@ -125,13 +125,13 @@ TOOLS = [
                      "Returns stdout output and/or the expression value. The "
                      "nuke and nukescripts modules are preinjected (plus os/"
                      "json/root=nuke.root()). Undo: each call runs inside one "
-                     "'MCP Socket' undo group — undo_agent_session rolls "
+                     "'MCP Socket' undo group вЂ” undo_agent_session rolls "
                      "consecutive agent groups back in one call and stops at "
                      "the user's own work.")},
     {"name": "undo_agent_session", "bridge": "undo_agent_session", "params": [],
      "description": ("Walk the undo stack back over consecutive 'MCP Socket' "
                      "undo groups (max 200 steps), stopping at the first "
-                     "foreign entry — the user's own work is never undone. "
+                     "foreign entry вЂ” the user's own work is never undone. "
                      "GUI sessions only (engine mode has no undo stack).")},
     {"name": "get_scene_info", "bridge": "get_scene_info", "params": [],
      "description": ("Scene overview: script path, frame range, fps, format "
@@ -141,7 +141,7 @@ TOOLS = [
      "params": ["max_nodes", "recurse_groups"],
      "description": ("Node graph tree: name, class, graph position, "
                      "disabled/selected flags, connected inputs. Capped at "
-                     "max_nodes (default 800) вЂ” truncated flag tells when it "
+                     "max_nodes (default 800) РІР‚вЂќ truncated flag tells when it "
                      "fired. recurse_groups=true descends into Group nodes.")},
     {"name": "get_comp_digest", "bridge": "get_comp_digest",
      "params": ["max_nodes", "include_knobs", "knob_limit",
@@ -174,13 +174,18 @@ TOOLS = [
      "description": ("Read-only color management/OCIO state: colorManagement, "
                      "OCIO name/config path, working space, viewer/monitor "
                      "LUTs, views and per-Write colorspace.")},
+    {"name": "get_3d_deep_summary", "bridge": "get_3d_deep_summary",
+     "params": ["max_nodes"],
+     "description": ("Read-only 3D/deep inventory: cameras (focal/near/far), "
+                     "lights, geometry, Project3D nodes and deep nodes, with "
+                     "inputs. Capped at max_nodes (default 300).")},
     {"name": "get_screenshot", "bridge": "get_screenshot",
      "params": ["filepath", "mode", "max_size", "focus"],
-     "description": ("PHYSICAL screen capture (QScreen.grabWindow — the "
+     "description": ("PHYSICAL screen capture (QScreen.grabWindow вЂ” the "
                      "CopyFromScreen class, correct on scaled monitors; do not "
                      "confuse with QWidget.grab which lies about DPI). "
                      "mode 'window' = cropped Nuke window, 'screen' = full "
-                     "screen. focus=true raises Nuke first (steals focus — "
+                     "screen. focus=true raises Nuke first (steals focus вЂ” "
                      "use only when acceptable). Returns the filepath.")},
     {"name": "get_console_log", "bridge": "get_console_log",
      "params": ["last_n", "filter", "stream"],
@@ -259,9 +264,96 @@ def _tool_schema(tool: dict) -> dict:
     return {"type": "object", "properties": props, "required": required}
 
 
+_READ_ONLY_TOOLS = {
+    "ping_nuke", "get_scene_info", "get_hierarchy", "get_comp_digest",
+    "get_aovs", "get_render_state", "get_color_management",
+    "get_3d_deep_summary", "get_screenshot", "get_console_log",
+    "list_instances", "get_session_log_path",
+}
+_DESTRUCTIVE_TOOLS = {
+    "execute_nuke_code", "render_write", "undo_agent_session",
+    "replay_last_session",
+}
+
+
+def _tool_annotations(name: str) -> dict:
+    if name in _READ_ONLY_TOOLS:
+        return {"readOnlyHint": True, "openWorldHint": False}
+    if name in _DESTRUCTIVE_TOOLS:
+        return {"readOnlyHint": False, "destructiveHint": True,
+                "openWorldHint": False}
+    return {"readOnlyHint": False, "openWorldHint": False}
+
+
 def _tool_definitions() -> list:
     return [{"name": t["name"], "description": t["description"],
-             "inputSchema": _tool_schema(t)} for t in TOOLS]
+             "inputSchema": _tool_schema(t),
+             "annotations": _tool_annotations(t["name"])} for t in TOOLS]
+
+
+_RESOURCE_DEFS = [
+    {"uri": "nuke://comp/summary", "name": "Comp summary",
+     "description": "Read-only comp digest: nodes, inputs, selection and "
+                    "non-default knob values.",
+     "mimeType": "application/json"},
+    {"uri": "nuke://color/management", "name": "Color management",
+     "description": "Read-only OCIO/color management state and per-Write "
+                    "colorspaces.",
+     "mimeType": "application/json"},
+    {"uri": "nuke://session/log", "name": "Session log path",
+     "description": "Path and directory of the newest JSONL agent-session "
+                    "log.",
+     "mimeType": "application/json"},
+]
+
+_PROMPTS = {
+    "comp_check": {
+        "description": "Read-only review of the current Nuke comp.",
+        "text": ("Проверь текущую композицию Nuke без изменений: вызови "
+                 "get_comp_digest, get_aovs, get_render_state и "
+                 "get_color_management. Обрати внимание на disabled-ноды, "
+                 "не-дефолтные knobs, отсутствующие AOV, пустые Write-пути и "
+                 "несоответствия colorspace. Ничего не меняй."),
+    },
+    "aov_merge": {
+        "description": "Plan an AOV merge from the current channels.",
+        "text": ("Собери план AOV merge для текущей композиции: вызови "
+                 "get_aovs и get_comp_digest, перечисли доступные слои и "
+                 "каналы, предложи цепочку Shuffle/Merge без создания нод. "
+                 "Сначала покажи план, изменения — только после подтверждения."),
+    },
+}
+
+
+def _read_resource(uri: str, port: int) -> dict:
+    if uri == "nuke://comp/summary":
+        reply = _bridge_call("get_comp_digest",
+                             {"max_nodes": 100, "include_knobs": False}, port)
+    elif uri == "nuke://color/management":
+        reply = _bridge_call("get_color_management", {}, port)
+    elif uri == "nuke://session/log":
+        reply = _bridge_call("get_session_log_path", {}, port)
+    else:
+        raise ValueError("Unknown resource URI: %s" % uri)
+    if reply.get("status") != "success":
+        raise RuntimeError(reply.get("message", "bridge error"))
+    text = json.dumps(reply.get("result"), ensure_ascii=False, indent=2)
+    return {"contents": [{"uri": uri, "mimeType": "application/json",
+                         "text": text}]}
+
+
+def _prompt_definitions() -> list:
+    return [{"name": name, "description": spec["description"],
+             "arguments": []} for name, spec in _PROMPTS.items()]
+
+
+def _prompt_response(name: str) -> dict:
+    spec = _PROMPTS.get(name)
+    if spec is None:
+        raise ValueError("Unknown prompt: %s" % name)
+    return {"description": spec["description"],
+            "messages": [{"role": "user",
+                          "content": {"type": "text", "text": spec["text"]}}]}
 
 
 def _call_tool(name: str, arguments: dict, port: int) -> tuple:
@@ -280,7 +372,7 @@ def _call_tool(name: str, arguments: dict, port: int) -> tuple:
             "isError": True}, True
 
 
-# ── MCP JSON-RPC loop (newline-delimited over stdio) ───────────────────────
+# в”Ђв”Ђ MCP JSON-RPC loop (newline-delimited over stdio) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
 
 def _send(obj: dict) -> None:
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
@@ -299,23 +391,41 @@ def _error(req_id, code: int, message: str) -> None:
 def _handle(msg: dict, port: int) -> None:
     method = msg.get("method", "")
     req_id = msg.get("id")
+    params = msg.get("params") or {}
 
     if method == "initialize":
         _result(req_id, {
-            "protocolVersion": msg.get("params", {}).get("protocolVersion",
-                                                         "2025-11-25"),
-            "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "mcp-socket-nuke", "version": "0.4.0"},
+            "protocolVersion": params.get("protocolVersion", "2025-11-25"),
+            "capabilities": {
+                "tools": {"listChanged": False},
+                "resources": {"listChanged": False, "subscribe": False},
+                "prompts": {"listChanged": False},
+            },
+            "serverInfo": {"name": "mcp-socket-nuke", "version": "0.4.1"},
         })
     elif method == "notifications/initialized":
         pass
     elif method == "tools/list":
         _result(req_id, {"tools": _tool_definitions()})
+    elif method == "resources/list":
+        _result(req_id, {"resources": _RESOURCE_DEFS})
+    elif method == "resources/read":
+        try:
+            _result(req_id, _read_resource(str(params.get("uri", "")), port))
+        except Exception as exc:  # noqa: BLE001 — report as JSON-RPC error
+            _error(req_id, -32603, str(exc))
+    elif method == "prompts/list":
+        _result(req_id, {"prompts": _prompt_definitions()})
+    elif method == "prompts/get":
+        try:
+            _result(req_id, _prompt_response(str(params.get("name", ""))))
+        except Exception as exc:  # noqa: BLE001
+            _error(req_id, -32602, str(exc))
     elif method == "tools/call":
         try:
-            name = msg["params"].get("name", "")
+            name = params.get("name", "")
             content, is_error = _call_tool(name,
-                                           msg["params"].get("arguments", {}),
+                                           params.get("arguments", {}),
                                            port)
             result = dict(content)
             if is_error:
@@ -345,7 +455,7 @@ def main() -> None:
             continue
         try:
             _handle(msg, port)
-        except Exception:  # noqa: BLE001 — keep the server alive no matter what
+        except Exception:  # noqa: BLE001 вЂ” keep the server alive no matter what
             import traceback
             print(f"[MCP_Socket_Nuke_server] handler error:\n"
                   f"{traceback.format_exc()}", file=sys.stderr, flush=True)
@@ -355,3 +465,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
